@@ -1,0 +1,36 @@
+
+LuminaVibe :- An Social Media App
+
+Features Lists :-
+
+From Design , Build, Test and Deployment and All Error Fixes Implementations 
+
+* Already Implement 50+ Features with beautiful design like modern social media apps ,and 10+ Error Fixed from all res 
+* After creating post or stories and updating , deleting posts ,a beautiful pop up appears in green at top ,not alert ,that post created/deleted/updated successfully! Or whatever good message and in red model if failed , or delete post , stories ,like Post Creation Failed !with proper message 
+* Deleting post , not be an alert , add an beautiful modal for it , Are you sure you want to delete this post?, and eveyrthing ,which gives alert , should be in pop up modal
+* Likes updated ,but near like icon ,not updated from 1 like to 2 instantly , add like , liked by (real user name) and 1 or 2 others , features like instagram
+* After watching stories, let it fade out ,like Instagram,not hide , but not highlighted, add delete and like option for stories also , user can see list in stories , who like and see his stories , user can add title and description for their stories like in e,g dummy stories , users can see their stories from their profile also, as many time as they want.
+* In messages, each message has set proper time ,not any random time ,and with dates, like today , yesterday and then date like 24 November and last year messages with years added 24 November 2026 and Message background with Beautiful theme!
+* for post, after creating post, time should be live, like ,5 sec ago ,5 min ago, 1h ago ,not random , same as for story , keep update after refresh or in specific time in minutes 
+* logout expiry time, set automatic logout , after 1 or 2 Hours Or long inactivity, if user clicked at login time on "stay sign in" check box ,then logout in 24hr fixed
+* Double tap on post to like post ,add this features,with beautiful animation like Instagram
+* user can send post to his frined users and that user can see that post from messages ,open it on clcik,  like instagram 
+
+
+
+Errors :
+
+* An error occurs , when creating post ,like if i create a post ,so same ,post is created with some dummy image gradient, same caption,and stays in top, even i delete, but not visible in another browser and another user , I created a post with different users ,same issue .Error For different users in same browser, but not in different browser,with different users
+* Another error ,when new post is created with zero like has this ,like -1 other ects e.g Liked by randybchtr and -1 others, so with no likes, , no text, and fix proper
+
+
+Deployment :
+
+* Find and Solve Backend ReDeployment error ,due to jdbc database url , username and password,and port not added something 5763 
+* Find high ping and slow data load error,when Database Change to same back-end with render to Neon Database, the Issue is back-end is US-West Oregon and Neon Database region is Asia Pacific 1 - Singapore ,So delete database and create new with same region and add environment variables and its works ,All data loads in few seconds not 20-30 sec , Now in 1-3 Sec
+
+
+
+
+
+
