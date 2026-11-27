@@ -23,12 +23,11 @@ import {
   Sparkles,
   ChevronLeft,
   ChevronRight,
-  Image as ImageIcon,
 } from "lucide-react";
 import "../assets/styles/Feed.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
-import { formatMediaUrl, handleImageError, handleAvatarError, DEFAULT_POST_IMAGE, DEFAULT_AVATAR, getDeterministicDummyImage } from "../utils/mediaUrl";
+import { formatMediaUrl, handleImageError, handleAvatarError, DEFAULT_AVATAR } from "../utils/mediaUrl";
 import { getCuratedStories, getCuratedFeedPosts, DUMMY_USERS } from "../data/dummyFeedData";
 
 export default function FeedPage() {
@@ -154,7 +153,6 @@ export default function FeedPage() {
 
   // Create post modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Post management states
   const [activePostMenuId, setActivePostMenuId] = useState(null);
@@ -1324,105 +1322,12 @@ export default function FeedPage() {
       </nav>
 
       {/* MODAL: CREATE POST */}
-      {showCreateModal && (
-        <div className="modal-overlay-bg" onClick={() => setShowCreateModal(false)}>
-          <div className="modal-content-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span className="modal-title">Create New Vibe</span>
-              <button className="modal-close-btn" onClick={() => setShowCreateModal(false)}>
-                <X className="size-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreatePost}>
-              <div className="form-field-wrapper">
-                <label className="form-label-title">Caption</label>
-                <textarea
-                  className="form-textarea"
-                  placeholder="What is the vibe today? Add hashtags..."
-                  value={newPostCaption}
-                  onChange={(e) => setNewPostCaption(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-field-wrapper">
-                <label className="form-label-title">Photos or Videos (Select multiple if desired)</label>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*,video/*"
-                  onChange={handleFileChange}
-                  className="form-text-input"
-                  style={{ display: "none" }}
-                  id="post-file-upload-input"
-                />
-                <button
-                  type="button"
-                  onClick={() => document.getElementById("post-file-upload-input").click()}
-                  className="form-text-input text-left flex items-center justify-between"
-                  style={{ 
-                    background: darkMode ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)", 
-                    color: darkMode ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.45)",
-                    borderColor: darkMode ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"
-                  }}
-                >
-                  <span className="flex items-center gap-2 text-xs sm:text-sm">
-                    <ImageIcon className="size-4" />
-                    {selectedFiles.length > 0 ? `${selectedFiles.length} media file(s) selected` : "Select photos or videos..."}
-                  </span>
-                  <span className="text-[10px] bg-indigo-600 text-white py-1 px-2.5 rounded-md font-semibold">Browse</span>
-                </button>
-
-                {/* Horizontal Scrollable Previews list */}
-                {previews.length > 0 && (
-                  <div className="create-post-previews-bar mt-3">
-                    {previews.map((prev, idx) => (
-                      <div key={idx} className="create-post-preview-card">
-                        {prev.type.startsWith("video/") ? (
-                          <video src={prev.url} className="w-full h-full object-cover" />
-                        ) : (
-                          <img src={prev.url} alt="" className="w-full h-full object-cover" />
-                        )}
-                        <button
-                          type="button"
-                          className="create-post-preview-remove"
-                          onClick={() => removeFile(idx)}
-                          aria-label="Remove media"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="form-field-wrapper">
-                <label className="form-label-title">Location</label>
-                <input
-                  type="text"
-                  className="form-text-input"
-                  placeholder="e.g. Jakarta, Indonesia"
-                  value={newPostLocation}
-                  onChange={(e) => setNewPostLocation(e.target.value)}
-                />
-              </div>
-
-              <div className="form-submit-btn-bar">
-                <button
-                  type="submit"
-                  className="btn-submit-post"
-                  disabled={isSubmitting || !newPostCaption.trim()}
-                >
-                  <Sparkles className="size-4" />
-                  {isSubmitting ? "Uploading Vibe..." : "Share Vibe"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <CreatePostModal
+        isOpen={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        onPostCreated={() => loadAllPosts()}
+        darkMode={darkMode}
+      />
 
       {/* MODAL: EDIT POST */}
       {showEditModal && editingPost && (
