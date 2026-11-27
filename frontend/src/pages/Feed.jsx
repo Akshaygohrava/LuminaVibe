@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import "../assets/styles/Feed.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
+import CreatePostModal from "../components/CreatePostModal";
 import { formatMediaUrl, handleImageError, handleAvatarError, DEFAULT_POST_IMAGE, DEFAULT_AVATAR, getDeterministicDummyImage } from "../utils/mediaUrl";
 import { getCuratedStories, getCuratedFeedPosts, DUMMY_USERS } from "../data/dummyFeedData";
 
@@ -153,10 +154,6 @@ export default function FeedPage() {
 
   // Create post modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newPostCaption, setNewPostCaption] = useState("");
-  const [newPostLocation, setNewPostLocation] = useState("");
-  const [selectedFiles, setSelectedFiles] = useState([]);
-  const [previews, setPreviews] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Post management states
@@ -314,18 +311,11 @@ export default function FeedPage() {
       };
 
       const normalized = data.map(p => {
-        const dummyImg = getDeterministicDummyImage(p.post_id);
         const mappedMedia = (p.media_list || []).map(m => ({
           mediaId: m.media_id || m.mediaId,
-          mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl, dummyImg),
+          mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl),
           mediaType: m.media_type || m.mediaType || "image/jpeg"
         }));
-
-        const finalMedia = mappedMedia.length > 0 ? mappedMedia : [{
-          mediaId: `dummy-${p.post_id}`,
-          mediaUrl: dummyImg,
-          mediaType: "image/jpeg"
-        }];
 
         const isSelf = (currentUser?.userId && (p.user?.userId === currentUser.userId || p.user?.id === currentUser.userId)) ||
                        (currentUser?.username && p.user?.username && p.user.username.toLowerCase() === currentUser.username.toLowerCase());
@@ -341,13 +331,13 @@ export default function FeedPage() {
           location: p.location || "",
           time: formatPostTime(p.created_at),
           created_at: p.created_at,
-          mediaList: finalMedia,
-          imageUrl: finalMedia[0].mediaUrl,
+          mediaList: mappedMedia,
+          imageUrl: mappedMedia.length > 0 ? mappedMedia[0].mediaUrl : null,
           likesCount: p.likes_count || 0,
           isLiked: p.is_liked || false,
           isBookmarked: p.is_bookmarked || false,
           caption: p.content || "",
-          comments: (p.comments || []).map(c => normalizeComment(c)),
+          comments: (p.comments || []).map(c => normalizeComment(c)).filter(Boolean),
           showComments: false
         };
       });
@@ -379,28 +369,20 @@ export default function FeedPage() {
         setSuggestions(uniqueCreators.slice(0, 5));
       }
 
-      // Check for freshly created post in session
-      let sessionNewPosts = [];
+      // Proactively clear any legacy session storage key
       try {
-        const sessionSaved = sessionStorage.getItem("lumina_session_new_post");
-        if (sessionSaved) {
-          sessionNewPosts = [JSON.parse(sessionSaved)];
-        }
+        sessionStorage.removeItem("lumina_session_new_post");
       } catch (err) {}
 
       // Brand new posts stay strictly at the TOP; all other posts (including real users) are dynamically shuffled on refresh/relogin
-      const curated = getCuratedFeedPosts(currentUser, normalized, sessionNewPosts);
+      const curated = getCuratedFeedPosts(currentUser, normalized, []);
       setPosts(curated);
     } catch (err) {
       console.error("Error loading posts:", err);
-      let sessionNewPosts = [];
       try {
-        const sessionSaved = sessionStorage.getItem("lumina_session_new_post");
-        if (sessionSaved) {
-          sessionNewPosts = [JSON.parse(sessionSaved)];
-        }
+        sessionStorage.removeItem("lumina_session_new_post");
       } catch (e) {}
-      const fallbackCurated = getCuratedFeedPosts(currentUser, [], sessionNewPosts);
+      const fallbackCurated = getCuratedFeedPosts(currentUser, [], []);
       setPosts(fallbackCurated);
     } finally {
       setIsLoadingPosts(false);
@@ -411,29 +393,6 @@ export default function FeedPage() {
     loadAllPosts();
     loadStories();
   }, []);
-
-  // Handle preview images / videos before post creation
-  const handleFileChange = (e) => {
-    const files = Array.from(e.target.files);
-    if (files.length === 0) return;
-
-    setSelectedFiles(prev => [...prev, ...files]);
-
-    const newPreviews = files.map(file => ({
-      url: URL.createObjectURL(file),
-      type: file.type,
-      name: file.name
-    }));
-    setPreviews(prev => [...prev, ...newPreviews]);
-  };
-
-  const removeFile = (index) => {
-    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
-    setPreviews(prev => {
-      URL.revokeObjectURL(prev[index].url);
-      return prev.filter((_, i) => i !== index);
-    });
-  };
 
   const handleStoryFileChange = (e) => {
     const files = Array.from(e.target.files);
@@ -513,10 +472,13 @@ export default function FeedPage() {
       setPosts((prevPosts) =>
         prevPosts.map((post) => {
           if (post.id === postId) {
+            const newCount = typeof data.count === "number"
+              ? data.count
+              : (data.liked ? (post.likesCount || 0) + 1 : Math.max(0, (post.likesCount || 0) - 1));
             return {
               ...post,
               isLiked: data.liked,
-              likeCount: data.likeCount
+              likesCount: newCount
             };
           }
           return post;
@@ -572,87 +534,6 @@ export default function FeedPage() {
     }
   };
 
-  const handleCreatePost = async (e) => {
-    e.preventDefault();
-    if (!newPostCaption.trim()) return;
-
-    setIsSubmitting(true);
-
-    const formData = new FormData();
-    formData.append("content", newPostCaption.trim());
-    formData.append("location", newPostLocation.trim());
-
-    selectedFiles.forEach((file) => {
-      formData.append("files", file);
-    });
-
-    // Build optimistic post to place immediately at top of feed
-    const optimisticMedia = previews.length > 0
-      ? previews.map((p, idx) => ({
-          mediaId: `opt-media-${Date.now()}-${idx}`,
-          mediaUrl: p.url,
-          mediaType: p.type || "image/jpeg"
-        }))
-      : [{
-          mediaId: `opt-media-${Date.now()}`,
-          mediaUrl: DEFAULT_POST_IMAGE,
-          mediaType: "image/jpeg"
-        }];
-
-    const optimisticPost = {
-      id: `local-post-${Date.now()}`,
-      isSelf: true,
-      user: {
-        name: currentUser?.name || currentUser?.full_name || "You",
-        username: currentUser?.username || "creator",
-        avatar: currentUser?.profile_picture_url || currentUser?.profile_picture || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop"
-      },
-      location: newPostLocation.trim(),
-      time: "Just now",
-      created_at: new Date().toISOString(),
-      mediaList: optimisticMedia,
-      imageUrl: optimisticMedia[0].mediaUrl,
-      likesCount: 0,
-      isLiked: false,
-      isBookmarked: false,
-      caption: newPostCaption.trim(),
-      comments: [],
-      showComments: false
-    };
-
-    // Brand new created post: strictly pinned to the TOP
-    setPosts(prev => [optimisticPost, ...prev]);
-
-    // Track newly created post in session until refresh or relogin
-    try {
-      sessionStorage.setItem("lumina_session_new_post", JSON.stringify(optimisticPost));
-    } catch (cacheErr) {}
-
-    try {
-      const res = await api.post("/posts", formData);
-      const serverPost = res.data;
-
-      if (serverPost && serverPost.post_id) {
-        setPosts(prev => prev.map(p => p.id === optimisticPost.id ? { ...p, id: serverPost.post_id } : p));
-      }
-
-      setNewPostCaption("");
-      setNewPostLocation("");
-      setSelectedFiles([]);
-      previews.forEach((p) => URL.revokeObjectURL(p.url));
-      setPreviews([]);
-      setShowCreateModal(false);
-
-      // Refresh post list from server
-      await loadAllPosts();
-    } catch (err) {
-      console.error("Error sharing post:", err);
-      setShowCreateModal(false);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const togglePostMenu = (postId) => {
     setActivePostMenuId((prev) => (prev === postId ? null : postId));
   };
@@ -697,6 +578,10 @@ export default function FeedPage() {
       setActivePostMenuId(null);
       // Remove immediately from state
       setPosts(prev => prev.filter(p => p.id !== postId));
+
+      try {
+        sessionStorage.removeItem("lumina_session_new_post");
+      } catch (e) {}
 
       // Remove from user cache if present
       try {
@@ -748,6 +633,9 @@ export default function FeedPage() {
   const handleLogout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
+    try {
+      sessionStorage.clear();
+    } catch (e) {}
     window.navigateTo("/");
   };
 
@@ -1023,9 +911,9 @@ export default function FeedPage() {
                   </div>
 
                   {/* Card Post Media Image / Carousel */}
-                  <div className="post-media-container">
-                    {post.mediaList && post.mediaList.length > 0 ? (
-                      post.mediaList.length === 1 ? (
+                  {post.mediaList && post.mediaList.length > 0 && (
+                    <div className="post-media-container">
+                      {post.mediaList.length === 1 ? (
                         /* Single media view: full display, no cropping */
                         post.mediaList[0].mediaType?.startsWith("video/") ? (
                           <video
@@ -1138,18 +1026,9 @@ export default function FeedPage() {
                             ))}
                           </div>
                         </div>
-                      )
-                    ) : (
-                      /* Fallback mock post image */
-                      <img
-                        src={post.imageUrl || DEFAULT_POST_IMAGE}
-                        alt="Post content"
-                        className="post-media-img"
-                        loading="lazy"
-                        onError={handleImageError}
-                      />
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Interactions Button Bar */}
                   <div className="card-interactions">
@@ -1183,23 +1062,25 @@ export default function FeedPage() {
                   </div>
 
                   {/* Likes indicator */}
-                  <div className="likes-indicator">
-                    <div className="likes-avatar-stack">
-                      <img
-                        src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=50&auto=format&fit=crop"
-                        className="likes-stack-avatar"
-                        alt=""
-                      />
-                      <img
-                        src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=50&auto=format&fit=crop"
-                        className="likes-stack-avatar"
-                        alt=""
-                      />
+                  {post.likesCount > 0 && (
+                    <div className="likes-indicator">
+                      <span className="likes-text">
+                        {post.isLiked ? (
+                          post.likesCount === 1 ? (
+                            "Liked by you"
+                          ) : post.likesCount === 2 ? (
+                            "Liked by you and 1 other"
+                          ) : (
+                            <>Liked by <strong>you</strong> and {(post.likesCount - 1).toLocaleString()} others</>
+                          )
+                        ) : post.likesCount === 1 ? (
+                          "1 like"
+                        ) : (
+                          `${post.likesCount.toLocaleString()} likes`
+                        )}
+                      </span>
                     </div>
-                    <span className="likes-text">
-                      Liked by <strong>randybchtr</strong> and {post.likesCount - 1} others
-                    </span>
-                  </div>
+                  )}
 
                   {/* Caption */}
                   <div className="card-caption-block">

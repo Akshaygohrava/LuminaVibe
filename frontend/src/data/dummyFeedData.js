@@ -217,7 +217,7 @@ export function getCuratedFeedPosts(currentUser, backendPosts = [], localUserPos
       const postTime = p.created_at ? new Date(p.created_at).getTime() : 0;
       
       // If created very recently (within 10 minutes) or flagged as new
-      if (p.isNewlyCreated || (postTime > tenMinutesAgo && isSelf)) {
+      if (p.isNewlyCreated || postTime > tenMinutesAgo) {
         newlyCreatedPosts.push({ ...p, isSelf });
       } else {
         allPosts.push({ ...p, isSelf });
