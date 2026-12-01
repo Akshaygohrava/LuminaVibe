@@ -24,6 +24,7 @@ import "../assets/styles/Explore.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
 import { formatMediaUrl, handleImageError, handleAvatarError } from "../utils/mediaUrl";
+import { clearSession } from "../utils/sessionManager";
 
 export default function ExplorePage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -245,8 +246,7 @@ export default function ExplorePage() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    clearSession();
     window.navigateTo("/");
   };
 

@@ -1,8 +1,10 @@
 import { useState, useRef } from "react";
 import api from "../services/api";
 import { X, Sparkles, MapPin, Image as ImageIcon } from "lucide-react";
+import { useFeedback } from "../context/FeedbackContext";
 
 export default function CreatePostModal({ isOpen, onClose, onPostCreated, darkMode = true }) {
+  const { showToast } = useFeedback();
   const [caption, setCaption] = useState("");
   const [location, setLocation] = useState("");
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -70,10 +72,13 @@ export default function CreatePostModal({ isOpen, onClose, onPostCreated, darkMo
       if (onPostCreated) {
         onPostCreated();
       }
+      showToast("Post created successfully!", "success", { title: "Post Created" });
       onClose();
     } catch (err) {
       console.error("Error sharing post:", err);
-      setErrorMessage(err.response?.data?.message || err.message || "Failed to share post. Please try again.");
+      const errMsg = err.response?.data?.message || err.message || "Failed to share post. Please try again.";
+      setErrorMessage(errMsg);
+      showToast(errMsg, "error", { title: "Post Creation Failed!" });
     } finally {
       setIsSubmitting(false);
     }

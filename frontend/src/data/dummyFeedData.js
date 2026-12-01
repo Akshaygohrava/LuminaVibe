@@ -149,15 +149,19 @@ export function getCuratedStories(currentUser, backendStories = []) {
         isSelf: true
       };
     } else {
-      // Enrich with overlay tips if matching known creator username
+      // Enrich with overlay tips only if the user didn't provide their own title/description
       const usernameKey = (s.username || "").toLowerCase();
       const insights = STORY_INSIGHTS[usernameKey] || [];
-      const enrichedMedia = (s.mediaList || []).map((m, idx) => ({
-        ...m,
-        tag: m.tag || (insights[idx] ? insights[idx].tag : "Story Insight"),
-        title: m.title || (insights[idx] ? insights[idx].title : ""),
-        caption: m.caption || (insights[idx] ? insights[idx].caption : "")
-      }));
+      const enrichedMedia = (s.mediaList || []).map((m, idx) => {
+        const hasOwnText = !!(m.title || m.description);
+        return {
+          ...m,
+          tag: m.tag || (!hasOwnText && insights[idx] ? insights[idx].tag : ""),
+          title: m.title || (insights[idx] ? insights[idx].title : ""),
+          description: m.description || m.caption || (insights[idx] ? insights[idx].caption : ""),
+          caption: m.description || m.caption || (insights[idx] ? insights[idx].caption : "")
+        };
+      });
 
       otherStories.push({
         ...s,

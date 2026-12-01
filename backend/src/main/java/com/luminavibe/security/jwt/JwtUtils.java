@@ -35,6 +35,10 @@ public class JwtUtils {
     }
 
     public String generateTokenFromUsername(UserDetails userDetails) {
+        return generateTokenFromUsername(userDetails, jwtExpirationMs);
+    }
+
+    public String generateTokenFromUsername(UserDetails userDetails, long customExpirationMs) {
         String username = userDetails.getUsername();
         String roles = userDetails.getAuthorities().stream()
                 .map(authority -> authority.getAuthority())
@@ -43,7 +47,7 @@ public class JwtUtils {
                 .subject(username)
                 .claim("roles", roles)
                 .issuedAt(new Date())
-                .expiration(new Date((new Date()).getTime() + jwtExpirationMs))
+                .expiration(new Date((new Date()).getTime() + customExpirationMs))
                 .signWith(key())
                 .compact();
     }

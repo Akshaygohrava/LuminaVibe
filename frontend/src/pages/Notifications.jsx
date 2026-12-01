@@ -18,6 +18,8 @@ import "../assets/styles/Notifications.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
 import { formatMediaUrl, handleAvatarError } from "../utils/mediaUrl";
+import { formatRelativeTime } from "../utils/timeUtils";
+import { clearSession } from "../utils/sessionManager";
 
 export default function NotificationsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -51,6 +53,12 @@ export default function NotificationsPage() {
   // Unread badge counters
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     loadNotifications();
@@ -103,22 +111,32 @@ export default function NotificationsPage() {
   const getNotificationIcon = (type) => {
     switch (type) {
       case "LIKE":
+      case "STORY_LIKE":
         return <Heart className="size-4 text-red-500 fill-red-500" />;
       case "COMMENT":
         return <MessageCircle className="size-4 text-blue-400 fill-blue-400" />;
       case "FOLLOW":
       case "FOLLOW_REQUEST":
+      case "FOLLOW_ACCEPTED":
         return <UserPlus className="size-4 text-lime-400" />;
+      case "MESSAGE":
+        return <MessageSquare className="size-4 text-indigo-400" />;
       default:
         return <Bell className="size-4 text-slate-400" />;
     }
   };
 
   const handleNotificationClick = (notif) => {
-    if (notif.type === "LIKE" || notif.type === "COMMENT") {
-      window.navigateTo(`/feed`);
-    } else {
+    if ((notif.type === "LIKE" || notif.type === "COMMENT") && notif.targetId) {
+      window.navigateTo(`/feed?postId=${notif.targetId}`);
+    } else if (notif.type === "STORY_LIKE") {
+      window.navigateTo(`/profile?openStory=1`);
+    } else if (notif.type === "MESSAGE" && notif.creatorId) {
+      window.navigateTo(`/messages?userId=${notif.creatorId}&username=${encodeURIComponent(notif.creatorUsername || "")}`);
+    } else if (notif.creatorUsername) {
       window.navigateTo(`/profile?username=${notif.creatorUsername}`);
+    } else {
+      window.navigateTo(`/feed`);
     }
   };
 
@@ -209,8 +227,7 @@ export default function NotificationsPage() {
             <button
               className="sidebar-logout-btn"
               onClick={() => {
-                localStorage.removeItem("token");
-                localStorage.removeItem("user");
+                clearSession();
                 window.navigateTo("/");
               }}
               title="Log Out"
@@ -246,7 +263,16 @@ export default function NotificationsPage() {
                       className={`notification-row-card ${!notif.isRead ? "unread" : ""}`}
                       onClick={() => handleNotificationClick(notif)}
                     >
-                      <div className="notif-avatar-wrapper">
+                      <div
+                        className="notif-avatar-wrapper cursor-pointer"
+                        onClick={(e) => {
+                          if (notif.creatorUsername) {
+                            e.stopPropagation();
+                            window.navigateTo(`/profile?username=${notif.creatorUsername}`);
+                          }
+                        }}
+                        title={notif.creatorUsername ? `View @${notif.creatorUsername}'s profile` : ""}
+                      >
                         <img 
                           src={formatMediaUrl(notif.creatorProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop")} 
                           alt="" 
@@ -259,10 +285,21 @@ export default function NotificationsPage() {
                       </div>
                       <div className="notif-details">
                         <p className="notif-message-text">
-                          <strong>{notif.creatorUsername || "A user"}</strong> {notif.message.replace(notif.creatorUsername, "").trim()}
+                          <strong
+                            className="hover:underline"
+                            onClick={(e) => {
+                              if (notif.creatorUsername) {
+                                e.stopPropagation();
+                                window.navigateTo(`/profile?username=${notif.creatorUsername}`);
+                              }
+                            }}
+                          >
+                            {notif.creatorUsername || "A user"}
+                          </strong>{" "}
+                          {notif.message ? notif.message.replace(notif.creatorUsername || "", "").trim() : ""}
                         </p>
                         <span className="notif-timestamp">
-                          {new Date(notif.createdAt).toLocaleDateString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                          {formatRelativeTime(notif.createdAt, nowTick)}
                         </span>
                       </div>
                     </div>

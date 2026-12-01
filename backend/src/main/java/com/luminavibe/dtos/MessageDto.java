@@ -15,6 +15,8 @@ public class MessageDto {
     private Integer receiverId;
     private String receiverUsername;
     private String content;
+    private Integer sharedPostId;
+    private SharedPostPreviewDto sharedPost;
     private Boolean isRead;
     private LocalDateTime readAt;
     private LocalDateTime createdAt;

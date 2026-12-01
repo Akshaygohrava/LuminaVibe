@@ -20,7 +20,15 @@ import "../assets/styles/Feed.css";
 import "../assets/styles/Messages.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
-import { formatMediaUrl, handleAvatarError } from "../utils/mediaUrl";
+import PostDetailModal from "../components/PostDetailModal";
+import { formatMediaUrl, handleAvatarError, handleImageError } from "../utils/mediaUrl";
+import {
+  formatMessageClockTime,
+  formatMessageDateHeader,
+  getLocalDateKey,
+  formatConversationTime,
+} from "../utils/timeUtils";
+import { clearSession } from "../utils/sessionManager";
 
 export default function MessagesPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -91,8 +99,11 @@ export default function MessagesPage() {
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [availableUsers, setAvailableUsers] = useState([]);
   const [searchUserQuery, setSearchUserQuery] = useState("");
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [openSharedPostId, setOpenSharedPostId] = useState(null);
   const [mobileView, setMobileView] = useState("list"); // "list" or "chat"
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [hasLoadedConversations, setHasLoadedConversations] = useState(false);
   
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
@@ -110,9 +121,9 @@ export default function MessagesPage() {
     }
   }, []);
 
-  // Auto-select chat based on query parameters (e.g. from profile redirect)
+  // Auto-select chat based on query parameters (e.g. from profile or notification redirect)
   useEffect(() => {
-    if (conversations.length > 0 && !hasCheckedUrlParams.current) {
+    if (hasLoadedConversations && !hasCheckedUrlParams.current) {
       hasCheckedUrlParams.current = true;
       const params = new URLSearchParams(window.location.search);
       const targetUserIdStr = params.get("userId");
@@ -144,7 +155,7 @@ export default function MessagesPage() {
         }
       }
     }
-  }, [conversations]);
+  }, [conversations, hasLoadedConversations]);
 
   // Load conversations on component mount & periodically
   useEffect(() => {
@@ -179,9 +190,11 @@ export default function MessagesPage() {
   const loadConversations = async () => {
     try {
       const res = await api.get("/messages/conversations");
-      setConversations(res.data);
+      setConversations(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error("Error loading conversations:", err);
+    } finally {
+      setHasLoadedConversations(true);
     }
   };
 
@@ -265,13 +278,22 @@ export default function MessagesPage() {
     setTimeout(() => scrollToBottom("auto"), 80);
   };
 
-  const formatMessageTime = (timeStr) => {
-    if (!timeStr) return "";
-    try {
-      const d = new Date(timeStr);
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (e) {
-      return "";
+  const formatMessageTime = (timeStr) => formatMessageClockTime(timeStr);
+
+  const filteredConversations = conversations.filter((chat) => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (chat.otherUsername && chat.otherUsername.toLowerCase().includes(q)) ||
+      (chat.otherFullName && chat.otherFullName.toLowerCase().includes(q)) ||
+      (chat.lastMessage && chat.lastMessage.toLowerCase().includes(q))
+    );
+  });
+
+  const openUserProfile = (username, e) => {
+    if (e) e.stopPropagation();
+    if (username) {
+      window.navigateTo(`/profile?username=${username}`);
     }
   };
 
@@ -294,19 +316,25 @@ export default function MessagesPage() {
             >
               <ArrowLeft className="size-5" style={{ color: darkMode ? "#ffffff" : "#0f172a" }} />
             </button>
-            <img
-              src={formatMediaUrl(activeChat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")}
-              alt=""
-              className="size-8 rounded-full object-cover border border-white/10 shrink-0"
-              onError={handleAvatarError}
-            />
-            <div className="flex flex-col min-w-0">
-              <span className="text-sm font-semibold truncate leading-tight" style={{ color: darkMode ? "#ffffff" : "#0f172a" }}>
-                {activeChat.otherFullName || activeChat.otherUsername}
-              </span>
-              <span className="text-[11px] truncate leading-tight" style={{ color: darkMode ? "rgba(255,255,255,0.45)" : "#64748b" }}>
-                @{activeChat.otherUsername}
-              </span>
+            <div
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+              onClick={() => openUserProfile(activeChat.otherUsername)}
+              title={`View @${activeChat.otherUsername}'s profile`}
+            >
+              <img
+                src={formatMediaUrl(activeChat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")}
+                alt=""
+                className="size-8 rounded-full object-cover border border-white/10 shrink-0"
+                onError={handleAvatarError}
+              />
+              <div className="flex flex-col min-w-0">
+                <span className="text-sm font-semibold truncate leading-tight" style={{ color: darkMode ? "#ffffff" : "#0f172a" }}>
+                  {activeChat.otherFullName || activeChat.otherUsername}
+                </span>
+                <span className="text-[11px] truncate leading-tight" style={{ color: darkMode ? "rgba(255,255,255,0.45)" : "#64748b" }}>
+                  @{activeChat.otherUsername}
+                </span>
+              </div>
             </div>
           </div>
         ) : (
@@ -396,8 +424,7 @@ export default function MessagesPage() {
             <button
               className="sidebar-logout-btn"
               onClick={() => {
-                localStorage.removeItem("token");
-                localStorage.removeItem("user");
+                clearSession();
                 window.navigateTo("/");
               }}
               title="Log Out"
@@ -422,20 +449,26 @@ export default function MessagesPage() {
               {/* Chat search */}
               <div className="chat-search-bar">
                 <Search className="size-4 search-icon" />
-                <input type="text" placeholder="Search chats..." className="search-input" />
+                <input
+                  type="text"
+                  placeholder="Search chats..."
+                  className="search-input"
+                  value={chatSearchQuery}
+                  onChange={(e) => setChatSearchQuery(e.target.value)}
+                />
               </div>
 
               {/* Conversations scrollbar */}
               <div className="conversations-list">
-                {conversations.length === 0 ? (
+                {filteredConversations.length === 0 ? (
                   <div className="no-chats-placeholder">
-                    <span>No active chats. Start one below!</span>
+                    <span>{conversations.length === 0 ? "No active chats. Start one below!" : "No matching conversations."}</span>
                     <button className="start-chat-action-btn" onClick={openNewChatWindow}>
                       Start Chatting
                     </button>
                   </div>
                 ) : (
-                  conversations.map((chat) => (
+                  filteredConversations.map((chat) => (
                     <div 
                       key={chat.otherUserId}
                       className={`conversation-item ${activeChat?.otherUserId === chat.otherUserId ? "active" : ""} ${!chat.lastMessageIsRead && !chat.lastMessageSentByMe ? "unread" : ""}`}
@@ -444,14 +477,16 @@ export default function MessagesPage() {
                       <img 
                         src={formatMediaUrl(chat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")} 
                         alt="" 
-                        className="conversation-avatar" 
+                        className="conversation-avatar cursor-pointer"
+                        title={`View @${chat.otherUsername}'s profile`}
+                        onClick={(e) => openUserProfile(chat.otherUsername, e)}
                         onError={handleAvatarError}
                       />
                       <div className="conversation-info">
                         <div className="conversation-info-top">
                           <span className="conversation-name">{chat.otherFullName || chat.otherUsername}</span>
                           <span className="conversation-time">
-                            {chat.lastMessageTime ? new Date(chat.lastMessageTime).toLocaleDateString([], { month: "short", day: "numeric" }) : ""}
+                            {formatConversationTime(chat.lastMessageTime)}
                           </span>
                         </div>
                         <div className="conversation-info-bottom">
@@ -473,22 +508,28 @@ export default function MessagesPage() {
             <div className={`chat-pane ${mobileView === "list" ? "mobile-hidden" : ""}`}>
               {activeChat ? (
                 <>
-                  {/* Desktop Chat header */}
+                  {/* Desktop Chat header — clickable to view user's profile */}
                   <div className="chat-header hidden md:flex">
-                    <img 
-                      src={formatMediaUrl(activeChat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")} 
-                      alt="" 
-                      className="chat-header-avatar" 
-                      onError={handleAvatarError}
-                    />
-                    <div className="chat-header-info">
-                      <span className="chat-header-name">{activeChat.otherFullName || activeChat.otherUsername}</span>
-                      <span className="chat-header-status">@{activeChat.otherUsername}</span>
+                    <div
+                      className="flex items-center gap-3 cursor-pointer hover:opacity-85 transition-opacity"
+                      onClick={() => openUserProfile(activeChat.otherUsername)}
+                      title={`View @${activeChat.otherUsername}'s profile`}
+                    >
+                      <img 
+                        src={formatMediaUrl(activeChat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")} 
+                        alt="" 
+                        className="chat-header-avatar" 
+                        onError={handleAvatarError}
+                      />
+                      <div className="chat-header-info">
+                        <span className="chat-header-name">{activeChat.otherFullName || activeChat.otherUsername}</span>
+                        <span className="chat-header-status">@{activeChat.otherUsername} • Click to view profile</span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Messages history scroller */}
-                  <div className="messages-history" ref={messagesContainerRef}>
+                  {/* Messages history scroller with Beautiful Cosmic Theme + Date Dividers */}
+                  <div className="messages-history themed-chat-bg" ref={messagesContainerRef}>
                     {isLoadingHistory ? (
                       <div className="loading-spinner-wrapper">
                         <div className="spinner"></div>
@@ -498,7 +539,8 @@ export default function MessagesPage() {
                         <img 
                           src={formatMediaUrl(activeChat.otherProfilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")} 
                           alt="" 
-                          className="welcome-avatar" 
+                          className="welcome-avatar cursor-pointer"
+                          onClick={() => openUserProfile(activeChat.otherUsername)}
                           onError={handleAvatarError}
                         />
                         <h3>Send a message to start the vibe</h3>
@@ -507,28 +549,95 @@ export default function MessagesPage() {
                     ) : (
                       <>
                         <div className="messages-spacer" />
-                        {chatMessages.map((msg) => {
+                        {chatMessages.map((msg, idx) => {
                           const isSentByMe = msg.senderId === currentUser?.userId;
+                          const currDateKey = getLocalDateKey(msg.createdAt);
+                          const prevDateKey = idx > 0 ? getLocalDateKey(chatMessages[idx - 1].createdAt) : null;
+                          const showDateSeparator = currDateKey !== prevDateKey;
+                          const sharedPost = msg.sharedPost;
+                          const hasCustomNote = msg.sharedPostId && msg.content && msg.content !== "Shared a post";
+
                           return (
-                            <div 
-                              key={msg.messageId} 
-                              className={`message-bubble-row ${isSentByMe ? "sent" : "received"}`}
-                            >
-                              <div className="bubble-wrapper">
-                                <div className="bubble-content">
-                                  <p>{msg.content}</p>
+                            <div key={msg.messageId}>
+                              {showDateSeparator && (
+                                <div className="chat-date-divider">
+                                  <span className="chat-date-pill">
+                                    {formatMessageDateHeader(msg.createdAt)}
+                                  </span>
                                 </div>
-                                <div className="bubble-meta">
-                                  <span className="bubble-time">{formatMessageTime(msg.createdAt)}</span>
-                                  {isSentByMe && (
-                                    <span className="receipt-icon">
-                                      {msg.isRead ? (
-                                        <CheckCheck className="size-3 text-lime-400" />
-                                      ) : (
-                                        <Check className="size-3 text-slate-400" />
+                              )}
+                              <div className={`message-bubble-row ${isSentByMe ? "sent" : "received"}`}>
+                                <div className="bubble-wrapper">
+                                  {msg.sharedPostId ? (
+                                    <div>
+                                      <div
+                                        className="shared-post-chat-card"
+                                        onClick={() => {
+                                          if (!sharedPost?.unavailable) {
+                                            setOpenSharedPostId(msg.sharedPostId);
+                                          }
+                                        }}
+                                      >
+                                        <div className="shared-post-card-header">
+                                          <img
+                                            src={formatMediaUrl(sharedPost?.authorAvatar, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop")}
+                                            alt=""
+                                            className="shared-post-card-avatar"
+                                            onError={handleAvatarError}
+                                          />
+                                          <span className="shared-post-card-author">
+                                            @{sharedPost?.authorUsername || "creator"}
+                                          </span>
+                                        </div>
+                                        {sharedPost?.thumbnailUrl && (
+                                          sharedPost.mediaType?.startsWith("video/") ? (
+                                            <video
+                                              src={formatMediaUrl(sharedPost.thumbnailUrl)}
+                                              className="shared-post-card-media"
+                                              muted
+                                              playsInline
+                                            />
+                                          ) : (
+                                            <img
+                                              src={formatMediaUrl(sharedPost.thumbnailUrl)}
+                                              alt="Shared post"
+                                              className="shared-post-card-media"
+                                              onError={handleImageError}
+                                            />
+                                          )
+                                        )}
+                                        <div className="shared-post-card-footer">
+                                          <div className="shared-post-card-caption">
+                                            {sharedPost?.caption || "Shared a vibe"}
+                                          </div>
+                                          {!sharedPost?.unavailable && (
+                                            <div className="shared-post-card-cta">
+                                              Tap to view post →
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      {hasCustomNote && (
+                                        <div className="shared-post-note-text">{msg.content}</div>
                                       )}
-                                    </span>
+                                    </div>
+                                  ) : (
+                                    <div className="bubble-content">
+                                      <p>{msg.content}</p>
+                                    </div>
                                   )}
+                                  <div className="bubble-meta">
+                                    <span className="bubble-time">{formatMessageTime(msg.createdAt)}</span>
+                                    {isSentByMe && (
+                                      <span className="receipt-icon">
+                                        {msg.isRead ? (
+                                          <CheckCheck className="size-3 text-lime-400" />
+                                        ) : (
+                                          <Check className="size-3 text-slate-400" />
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -685,6 +794,15 @@ export default function MessagesPage() {
         onPostCreated={() => window.navigateTo("/feed")}
         darkMode={darkMode}
       />
+
+      {/* SHARED POST VIEWER MODAL */}
+      {openSharedPostId && (
+        <PostDetailModal
+          postId={openSharedPostId}
+          currentUser={currentUser}
+          onClose={() => setOpenSharedPostId(null)}
+        />
+      )}
     </div>
   );
 }

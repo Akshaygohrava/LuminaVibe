@@ -35,7 +35,12 @@ public class MessageController {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         User currentUser = (User) auth.getPrincipal();
 
-        MessageDto dto = messageService.sendMessage(currentUser.getUserId(), request.getReceiverId(), request.getContent());
+        MessageDto dto = messageService.sendMessage(
+                currentUser.getUserId(),
+                request.getReceiverId(),
+                request.getContent(),
+                request.getSharedPostId()
+        );
         return ResponseEntity.ok(dto);
     }
 
@@ -97,5 +102,6 @@ public class MessageController {
     public static class SendMessageRequest {
         private Integer receiverId;
         private String content;
+        private Integer sharedPostId;
     }
 }

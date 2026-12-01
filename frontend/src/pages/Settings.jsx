@@ -24,8 +24,11 @@ import "../assets/styles/Settings.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
 import { formatMediaUrl, handleAvatarError } from "../utils/mediaUrl";
+import { useFeedback } from "../context/FeedbackContext";
+import { clearSession } from "../utils/sessionManager";
 
 export default function SettingsPage() {
+  const { showToast, confirm } = useFeedback();
   const [showCreateModal, setShowCreateModal] = useState(false);
   // Authentication & User state
   const [currentUser, setCurrentUser] = useState(() => {
@@ -142,42 +145,46 @@ export default function SettingsPage() {
       }
 
       setSuccessMsg(true);
+      showToast("Settings updated successfully!", "success", { title: "Saved", duration: 2200 });
       setTimeout(() => setSuccessMsg(false), 2000);
     } catch (err) {
       setErrorMsg(err.message);
+      showToast(err.message || "Could not update settings.", "error", { title: "Save Failed" });
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    clearSession();
+    showToast("You have been signed out.", "info", { title: "Signed Out" });
     window.navigateTo("/");
   };
 
   const handleDeleteAccount = async () => {
-    const confirmDelete = window.confirm(
-      "Are you absolutely sure you want to delete your account? This action is permanent and will delete all your posts, comments, likes, messages, and settings. This cannot be undone."
-    );
-    if (!confirmDelete) return;
-
-    const finalConfirm = window.prompt("Type 'DELETE' to confirm deletion of your account:");
-    if (finalConfirm !== "DELETE") {
-      alert("Account deletion canceled. Confirmation phrase did not match.");
-      return;
-    }
+    const confirmed = await confirm({
+      title: "Delete Account Permanently?",
+      message: "This action cannot be undone and will permanently delete all your posts, comments, likes, stories, messages, and settings. Type DELETE below to confirm.",
+      confirmText: "Delete Permanently",
+      cancelText: "Cancel",
+      danger: true,
+      requireInput: "DELETE",
+      inputPlaceholder: "Type DELETE to confirm",
+    });
+    if (!confirmed) return;
 
     try {
       await api.delete(`/users/${currentUser.userId}`);
-      // Clear token and user storage
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-      alert("Your account and all associated data have been permanently deleted.");
+      clearSession();
+      showToast("Your account and all associated data have been permanently deleted.", "success", {
+        title: "Account Deleted",
+      });
       window.navigateTo("/");
     } catch (err) {
       console.error(err);
-      setErrorMsg(err.response?.data?.message || err.message || "Failed to delete account.");
+      const msg = err.response?.data?.message || err.message || "Failed to delete account.";
+      setErrorMsg(msg);
+      showToast(msg, "error", { title: "Deletion Failed" });
     }
   };
 

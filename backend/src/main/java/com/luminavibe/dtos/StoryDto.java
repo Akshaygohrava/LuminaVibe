@@ -34,4 +34,7 @@ public class StoryDto {
 
     @JsonProperty("media_list")
     private List<StoryMediaDto> mediaList;
+
+    @JsonProperty("has_unwatched")
+    private Boolean hasUnwatched = true;
 }

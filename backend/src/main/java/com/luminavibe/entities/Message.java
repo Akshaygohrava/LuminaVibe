@@ -34,6 +34,9 @@ public class Message {
     @Column(columnDefinition = "TEXT", nullable = false)
     private String content;
 
+    @Column(name = "shared_post_id")
+    private Integer sharedPostId;
+
     @Column(name = "is_read", nullable = false)
     private Boolean isRead = false;
 

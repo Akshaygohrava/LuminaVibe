@@ -45,6 +45,11 @@ public class PostController {
         return ResponseEntity.ok(postService.getAllPosts());
     }
 
+    @GetMapping("/{postId}")
+    public ResponseEntity<PostDto> getPostById(@PathVariable("postId") Integer postId) {
+        return ResponseEntity.ok(postService.getPostById(postId));
+    }
+
     @GetMapping("/user/{userId}")
     public ResponseEntity<List<PostDto>> getPostsByUser(@PathVariable("userId") Integer userId) {
         return ResponseEntity.ok(postService.getPostsByUser(userId));

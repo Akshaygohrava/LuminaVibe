@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearSession } from '../utils/sessionManager';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || 'https://luminavibe-backend.onrender.com',
@@ -23,8 +24,12 @@ api.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       const currentPath = window.location.pathname;
       if (currentPath !== '/' && currentPath !== '/signin' && currentPath !== '/signup') {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        clearSession();
+        if (window.showToast) {
+          window.showToast('Your session has expired. Please sign in again.', 'warning', {
+            title: 'Session Expired',
+          });
+        }
         if (window.navigateTo) {
           window.navigateTo('/signin');
         }

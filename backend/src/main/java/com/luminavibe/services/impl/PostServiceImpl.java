@@ -177,6 +177,31 @@ public class PostServiceImpl implements PostService {
     }
 
     @Override
+    public PostDto getPostById(Integer postId) {
+        Post post = postRepository.findById(postId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
+
+        User author = post.getUser();
+        if (author != null && Boolean.TRUE.equals(author.getIsPrivate())) {
+            Integer viewerId = null;
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.getPrincipal() instanceof User) {
+                viewerId = ((User) auth.getPrincipal()).getUserId();
+            }
+            boolean isOwn = viewerId != null && viewerId.equals(author.getUserId());
+            boolean isFollowed = viewerId != null && followRepository
+                    .findByFollowerUserIdAndStatus(viewerId, "ACCEPTED")
+                    .stream()
+                    .anyMatch(f -> f.getFollowing() != null && f.getFollowing().getUserId().equals(author.getUserId()));
+            if (!isOwn && !isFollowed) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This post belongs to a private account");
+            }
+        }
+
+        return convertToDto(post);
+    }
+
+    @Override
     public List<PostDto> getPostsByUser(Integer userId) {
         User targetUser = userRepository.findById(userId).orElse(null);
         if (targetUser != null && Boolean.TRUE.equals(targetUser.getIsPrivate())) {
@@ -275,26 +300,31 @@ public class PostServiceImpl implements PostService {
         }
 
         if (dto.getMediaList() == null || dto.getMediaList().isEmpty()) {
-            com.luminavibe.dtos.PostMediaDto dummyMedia = new com.luminavibe.dtos.PostMediaDto();
-            dummyMedia.setMediaId(-post.getPostId());
-            dummyMedia.setMediaType("image/jpeg");
-            dummyMedia.setMediaUrl(DEFAULT_POST_DUMMY_IMAGE);
-            List<com.luminavibe.dtos.PostMediaDto> list = new ArrayList<>();
-            list.add(dummyMedia);
-            dto.setMediaList(list);
+            dto.setMediaList(new ArrayList<>());
         } else {
             for (com.luminavibe.dtos.PostMediaDto m : dto.getMediaList()) {
                 String fixed = baseUrlService.fixUrl(m.getMediaUrl());
-                if (fixed == null || fixed.trim().isEmpty()) {
-                    fixed = DEFAULT_POST_DUMMY_IMAGE;
+                if (fixed != null && !fixed.trim().isEmpty()) {
+                    m.setMediaUrl(fixed);
                 }
-                m.setMediaUrl(fixed);
             }
         }
 
-        // Populate likes count
-        int likesCount = likeRepository.countByTargetTypeAndTargetId(TargetType.post, post.getPostId());
-        dto.setLikesCount(likesCount);
+        // Populate likes count & recent likers (real users!)
+        List<com.luminavibe.entities.Like> postLikes = likeRepository.findByTargetTypeAndTargetIdOrderByCreatedAtDesc(TargetType.post, post.getPostId());
+        dto.setLikesCount(postLikes.size());
+
+        List<com.luminavibe.dtos.LikerDto> recentLikers = postLikes.stream()
+                .filter(l -> l.getUser() != null)
+                .limit(5)
+                .map(l -> {
+                    User u = l.getUser();
+                    String av = baseUrlService.fixUrl(u.getProfilePictureUrl());
+                    if (av == null || av.trim().isEmpty()) av = DEFAULT_USER_AVATAR;
+                    return new com.luminavibe.dtos.LikerDto(u.getUserId(), u.getActualUsername(), u.getFullName(), av);
+                })
+                .collect(Collectors.toList());
+        dto.setRecentLikers(recentLikers);
 
         // Populate isLiked
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();

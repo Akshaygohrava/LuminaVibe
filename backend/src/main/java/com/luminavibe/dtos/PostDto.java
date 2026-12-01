@@ -44,4 +44,7 @@ public class PostDto {
 
     @JsonProperty("is_bookmarked")
     private Boolean isBookmarked = false;
+
+    @JsonProperty("recent_likers")
+    private List<LikerDto> recentLikers;
 }

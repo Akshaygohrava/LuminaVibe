@@ -44,13 +44,15 @@ public class AuthController {
 
             User user = (User) authentication.getPrincipal();
 
-            String token = jwtUtils.generateTokenFromUsername(user);
+            boolean staySignedIn = Boolean.TRUE.equals(loginRequest.getStaySignedIn());
+            long expirationMs = staySignedIn ? (24L * 60 * 60 * 1000) : (2L * 60 * 60 * 1000);
+            String token = jwtUtils.generateTokenFromUsername(user, expirationMs);
 
             UserDto dto = modelMapper.map(user, UserDto.class);
             dto.setUsername(user.getActualUsername());
             dto.setProfilePictureUrl(baseUrlService.fixUrl(dto.getProfilePictureUrl()));
 
-            LoginResponse response = new LoginResponse(token, dto);
+            LoginResponse response = new LoginResponse(token, dto, expirationMs);
 
             return ResponseEntity.ok(response);
         } catch (AuthenticationException e) {

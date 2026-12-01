@@ -29,10 +29,19 @@ import "../assets/styles/Feed.css";
 import "../assets/styles/Profile.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
+import StoryViewerModal from "../components/StoryViewerModal";
+import SharePostModal from "../components/SharePostModal";
+import { useFeedback } from "../context/FeedbackContext";
+import { clearSession } from "../utils/sessionManager";
+import { STORY_INSIGHTS } from "../data/dummyFeedData";
 import { formatMediaUrl, handleImageError, handleAvatarError, DEFAULT_POST_IMAGE, getDeterministicDummyImage } from "../utils/mediaUrl";
 
 export default function ProfilePage() {
+  const { showToast, confirm } = useFeedback();
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [profileStory, setProfileStory] = useState(null);
+  const [showProfileStoryViewer, setShowProfileStoryViewer] = useState(false);
+  const [sharePostTarget, setSharePostTarget] = useState(null);
   // Authentication & User state
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -286,57 +295,122 @@ export default function ProfilePage() {
       const response = await api.get(`/posts/user/${profileUser.userId}`);
       const data = response.data;
       const normalized = data.map((p) => {
-        const dummyImg = getDeterministicDummyImage(p.post_id);
         const mappedMedia = (p.media_list || []).map((m) => ({
           mediaId: m.media_id || m.mediaId,
-          mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl, dummyImg),
+          mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl),
           mediaType: m.media_type || m.mediaType || "image/jpeg"
         }));
-        const defaultImg = mappedMedia.length > 0 ? mappedMedia[0].mediaUrl : dummyImg;
+        const defaultImg = mappedMedia.length > 0 ? mappedMedia[0].mediaUrl : getDeterministicDummyImage(p.post_id);
         return {
           id: p.post_id,
           title: p.content ? (p.content.length > 20 ? p.content.substring(0, 20) + "..." : p.content) : "Post",
           imageUrl: defaultImg,
-          mediaList: mappedMedia.length > 0 ? mappedMedia : [{
-            mediaId: `dummy-${p.post_id}`,
-            mediaUrl: defaultImg,
-            mediaType: "image/jpeg"
-          }],
-          likes: Math.floor(Math.random() * 200) + 14,
-          comments: 0,
+          mediaList: mappedMedia,
+          likes: p.likes_count ?? 0,
+          comments: Array.isArray(p.comments) ? p.comments.length : 0,
           caption: p.content || "",
           location: p.location || "",
+          created_at: p.created_at,
+          user: {
+            username: profileUser?.username || "creator",
+            name: profileUser?.full_name || profileUser?.fullName || "Creator",
+            avatar: formatMediaUrl(profileUser?.profile_picture_url || profileUser?.profile_picture)
+          }
         };
       });
       setUserPosts(normalized);
     } catch (err) {
       console.error("Error loading user posts:", err);
-      setUserPosts([
-        { id: 1, title: "Training Session", imageUrl: "https://images.unsplash.com/photo-1546519638-68e109498ffc?w=600&auto=format&fit=crop", likes: 843, comments: 120, caption: "Court views tonight. Working on three-point releases and acceleration drills. 💪🏀", mediaList: [] },
-        { id: 2, title: "Match Day", imageUrl: "https://images.unsplash.com/photo-1519766304817-4f37bda74a27?w=600&auto=format&fit=crop", likes: 1102, comments: 245, caption: "Championship playoffs! Team chemistry was on point today. MVP vibes. 🏆🔥", mediaList: [] },
-      ]);
+      setUserPosts([]);
     } finally {
       setIsLoadingUserPosts(false);
     }
   };
 
+  // Fetch active stories for this profile user (own or other user)
+  const loadProfileStory = async () => {
+    if (!profileUser || !profileUser.userId || profileUser.userId === 0) {
+      setProfileStory(null);
+      return;
+    }
+    try {
+      const res = await api.get(`/stories/user/${profileUser.userId}`);
+      const item = res.data;
+      if (!item || !item.media_list || item.media_list.length === 0) {
+        setProfileStory(null);
+        return;
+      }
+      const usernameKey = (item.username || "").toLowerCase();
+      const insights = STORY_INSIGHTS[usernameKey] || [];
+      const normalizedStory = {
+        id: item.story_id,
+        userId: item.user_id,
+        username: item.username,
+        fullName: item.full_name,
+        avatar: formatMediaUrl(item.profile_picture_url, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop"),
+        createdAt: item.created_at,
+        hasUnwatched: item.has_unwatched,
+        isSelf: isOwnProfile,
+        mediaList: item.media_list.map((m, idx) => {
+          const hasOwnText = !!(m.title || m.description);
+          return {
+            mediaId: m.media_id || m.mediaId,
+            storyId: m.story_id || m.storyId || item.story_id,
+            mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl),
+            mediaType: m.media_type || m.mediaType || "image/jpeg",
+            tag: !hasOwnText && insights[idx] ? insights[idx].tag : "",
+            title: m.title || (insights[idx] ? insights[idx].title : ""),
+            description: m.description || (insights[idx] ? insights[idx].caption : ""),
+            caption: m.description || (insights[idx] ? insights[idx].caption : ""),
+            createdAt: m.created_at || item.created_at,
+            likesCount: m.likes_count || 0,
+            isLiked: !!m.is_liked,
+            viewsCount: m.views_count || 0,
+            isViewed: !!m.is_viewed,
+          };
+        }),
+      };
+      setProfileStory(normalizedStory);
+
+      // Auto-open if deep-linked from a STORY_LIKE notification (?openStory=1)
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("openStory") === "1") {
+        setShowProfileStoryViewer(true);
+        window.history.replaceState({}, "", window.location.pathname);
+      }
+    } catch (err) {
+      setProfileStory(null);
+    }
+  };
+
   const handleDeletePostFromProfile = async (postId) => {
-    if (!window.confirm("Are you sure you want to delete this post?")) return;
+    const confirmed = await confirm({
+      title: "Delete Post?",
+      message: "Are you sure you want to delete this post? This action cannot be undone.",
+      confirmText: "Delete Post",
+      cancelText: "Cancel",
+      danger: true,
+    });
+    if (!confirmed) return;
 
     try {
       await api.delete(`/posts/${postId}`);
       setSelectedPost(null);
+      showToast("Post deleted successfully!", "success", { title: "Post Deleted" });
       await loadUserPosts();
       if (typeof loadProfileData === "function") {
         await loadProfileData();
       }
     } catch (err) {
-      alert("Error deleting post: " + (err.response?.data?.message || err.message));
+      showToast(err.response?.data?.message || err.message || "Could not delete post.", "error", {
+        title: "Post Deletion Failed!",
+      });
     }
   };
 
   useEffect(() => {
     loadUserPosts();
+    loadProfileStory();
   }, [profileUser]);
 
   // Load follower and following counts/lists dynamically
@@ -483,8 +557,8 @@ export default function ProfilePage() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    clearSession();
+    showToast("You have been signed out.", "info", { title: "Signed Out" });
     window.navigateTo("/");
   };
 
@@ -677,14 +751,35 @@ export default function ProfilePage() {
                   </div>
                 </div>
 
-                {/* Avatar overlapping */}
+                {/* Avatar overlapping — clickable to view user's stories if active! */}
                 <div className="profile-avatar-container">
-                  <img
-                    src={formatMediaUrl(profileUser?.profile_picture_url || profileUser?.profile_picture, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")}
-                    alt=""
-                    className="profile-avatar-img"
-                    onError={handleAvatarError}
-                  />
+                  <div
+                    className={`profile-avatar-story-ring ${
+                      profileStory && profileStory.mediaList && profileStory.mediaList.length > 0
+                        ? `has-story ${profileStory.hasUnwatched === false && !isOwnProfile ? "watched" : ""}`
+                        : ""
+                    }`}
+                    onClick={() => {
+                      if (profileStory && profileStory.mediaList && profileStory.mediaList.length > 0) {
+                        setShowProfileStoryViewer(true);
+                      }
+                    }}
+                    title={
+                      profileStory && profileStory.mediaList && profileStory.mediaList.length > 0
+                        ? "Click to view active story"
+                        : ""
+                    }
+                  >
+                    <img
+                      src={formatMediaUrl(profileUser?.profile_picture_url || profileUser?.profile_picture, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop")}
+                      alt=""
+                      className="profile-avatar-img"
+                      onError={handleAvatarError}
+                    />
+                    {profileStory && profileStory.mediaList && profileStory.mediaList.length > 0 && (
+                      <span className="profile-story-badge">Story</span>
+                    )}
+                  </div>
                 </div>
 
                 {/* User Identity Info */}
@@ -1333,7 +1428,11 @@ export default function ProfilePage() {
                     <span>{selectedPost.comments}</span>
                   </button>
                 </div>
-                <button className="interaction-btn" aria-label="Share post">
+                <button
+                  className="interaction-btn"
+                  aria-label="Share post"
+                  onClick={() => setSharePostTarget(selectedPost)}
+                >
                   <Send className="size-5" />
                 </button>
               </div>
@@ -1341,6 +1440,27 @@ export default function ProfilePage() {
           </div>
         </div>
       )}
+
+      {/* PROFILE STORY VIEWER MODAL */}
+      {showProfileStoryViewer && profileStory && profileStory.mediaList && profileStory.mediaList.length > 0 && (
+        <StoryViewerModal
+          story={profileStory}
+          currentUser={currentUser}
+          onClose={() => setShowProfileStoryViewer(false)}
+          onStoryDeleted={() => {
+            setShowProfileStoryViewer(false);
+            loadProfileStory();
+          }}
+          onStoryUpdated={() => loadProfileStory()}
+        />
+      )}
+
+      {/* SHARE POST MODAL */}
+      <SharePostModal
+        isOpen={!!sharePostTarget}
+        post={sharePostTarget}
+        onClose={() => setSharePostTarget(null)}
+      />
 
       {/* CREATE POST MODAL */}
       <CreatePostModal

@@ -27,10 +27,18 @@ import {
 import "../assets/styles/Feed.css";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import CreatePostModal from "../components/CreatePostModal";
+import StoryViewerModal from "../components/StoryViewerModal";
+import SharePostModal from "../components/SharePostModal";
+import PostDetailModal from "../components/PostDetailModal";
+import LikesSummary from "../components/LikesSummary";
+import { useFeedback } from "../context/FeedbackContext";
+import { formatRelativeTime } from "../utils/timeUtils";
+import { clearSession } from "../utils/sessionManager";
 import { formatMediaUrl, handleImageError, handleAvatarError, DEFAULT_AVATAR } from "../utils/mediaUrl";
 import { getCuratedStories, getCuratedFeedPosts, DUMMY_USERS } from "../data/dummyFeedData";
 
 export default function FeedPage() {
+  const { showToast, confirm } = useFeedback();
   // Authentication & User state
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -153,6 +161,45 @@ export default function FeedPage() {
 
   // Create post modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [isEditSubmitting, setIsEditSubmitting] = useState(false);
+
+  // Share post & Post Detail (from notification deep link) states
+  const [sharePostTarget, setSharePostTarget] = useState(null);
+  const [deepLinkPostId, setDeepLinkPostId] = useState(null);
+
+  // Double-tap heart burst animation state
+  const [heartBurstPostId, setHeartBurstPostId] = useState(null);
+  const lastTapMapRef = useRef({});
+
+  // Live relative timestamp ticker (updates every 15 seconds)
+  const [nowTick, setNowTick] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Check URL for ?postId= (e.g. redirected from Notifications)
+  useEffect(() => {
+    const checkDeepLink = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const pid = params.get("postId");
+        if (pid) {
+          const parsed = parseInt(pid, 10);
+          if (!isNaN(parsed)) {
+            setDeepLinkPostId(parsed);
+          }
+        }
+      } catch (e) {}
+    };
+    checkDeepLink();
+    window.addEventListener("navigate", checkDeepLink);
+    window.addEventListener("popstate", checkDeepLink);
+    return () => {
+      window.removeEventListener("navigate", checkDeepLink);
+      window.removeEventListener("popstate", checkDeepLink);
+    };
+  }, []);
 
   // Post management states
   const [activePostMenuId, setActivePostMenuId] = useState(null);
@@ -199,8 +246,44 @@ export default function FeedPage() {
   const [showCreateStoryModal, setShowCreateStoryModal] = useState(false);
   const [storyFiles, setStoryFiles] = useState([]);
   const [storyPreviews, setStoryPreviews] = useState([]);
-  const [storyMediaIdx, setStoryMediaIdx] = useState(0);
+  const [storyTitle, setStoryTitle] = useState("");
+  const [storyDescription, setStoryDescription] = useState("");
   const [isUploadingStory, setIsUploadingStory] = useState(false);
+
+  // Track watched story IDs in localStorage so watched stories fade out like Instagram
+  const watchedStorageKey = `lumina_watched_stories_${currentUser?.username || "guest"}`;
+  const [watchedStoryIds, setWatchedStoryIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem(watchedStorageKey);
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+
+  const markStoryWatched = (story, slideStoryId) => {
+    const idsToAdd = [];
+    if (slideStoryId) idsToAdd.push(String(slideStoryId));
+    if (story?.id) idsToAdd.push(String(story.id));
+    if (idsToAdd.length === 0) return;
+
+    setWatchedStoryIds((prev) => {
+      const next = Array.from(new Set([...prev, ...idsToAdd]));
+      try {
+        localStorage.setItem(watchedStorageKey, JSON.stringify(next.slice(-300)));
+      } catch (e) {}
+      return next;
+    });
+  };
+
+  const isStoryWatched = (story) => {
+    if (!story || story.isSelf || !story.mediaList || story.mediaList.length === 0) return false;
+    if (story.hasUnwatched === false) return true;
+    const allSlidesWatched = story.mediaList.every((m) =>
+      m.isViewed || watchedStoryIds.includes(String(m.storyId || story.id))
+    );
+    return allSlidesWatched;
+  };
 
   const loadStories = async () => {
     try {
@@ -210,12 +293,23 @@ export default function FeedPage() {
         id: item.story_id,
         userId: item.user_id,
         username: item.username,
+        fullName: item.full_name,
         avatar: formatMediaUrl(item.profile_picture_url, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop"),
+        createdAt: item.created_at,
+        hasUnwatched: item.has_unwatched,
         isSelf: item.user_id === (currentUser?.userId || currentUser?.user_id) || (currentUser?.username && item.username?.toLowerCase() === currentUser?.username?.toLowerCase()),
         mediaList: (item.media_list || []).map(m => ({
           mediaId: m.media_id || m.mediaId,
+          storyId: m.story_id || m.storyId || item.story_id,
           mediaUrl: formatMediaUrl(m.media_url || m.mediaUrl),
-          mediaType: m.media_type || m.mediaType || "image/jpeg"
+          mediaType: m.media_type || m.mediaType || "image/jpeg",
+          title: m.title || "",
+          description: m.description || "",
+          createdAt: m.created_at || item.created_at,
+          likesCount: m.likes_count || 0,
+          isLiked: !!m.is_liked,
+          viewsCount: m.views_count || 0,
+          isViewed: !!m.is_viewed
         }))
       }));
 
@@ -227,68 +321,12 @@ export default function FeedPage() {
     }
   };
 
-  // Story Autoclose & Advance Timer effect
-  useEffect(() => {
-    let timer;
-    if (selectedStory && selectedStory.mediaList && selectedStory.mediaList.length > 0) {
-      setStoryProgress(0);
-      timer = setInterval(() => {
-        setStoryProgress((prev) => {
-          if (prev >= 100) {
-            if (storyMediaIdx < selectedStory.mediaList.length - 1) {
-              setStoryMediaIdx(prevIdx => prevIdx + 1);
-            } else {
-              setSelectedStory(null);
-            }
-            return 0;
-          }
-          return prev + 2;
-        });
-      }, 50);
-    }
-    return () => {
-      clearInterval(timer);
-    };
-  }, [selectedStory, storyMediaIdx]);
-
   const handleOpenStoryPlayer = (story) => {
-    setStoryMediaIdx(0);
     setSelectedStory(story);
   };
 
-  const handleNextStoryMedia = () => {
-    if (selectedStory && storyMediaIdx < selectedStory.mediaList.length - 1) {
-      setStoryMediaIdx(prev => prev + 1);
-      setStoryProgress(0);
-    } else {
-      setSelectedStory(null);
-    }
-  };
-
-  const handlePrevStoryMedia = () => {
-    if (storyMediaIdx > 0) {
-      setStoryMediaIdx(prev => prev - 1);
-      setStoryProgress(0);
-    }
-  };
-
-  // Helper to format post timestamps
-  const formatPostTime = (timeStr) => {
-    if (!timeStr) return "Just now";
-    try {
-      const date = new Date(timeStr);
-      const seconds = Math.floor((new Date() - date) / 1000);
-      if (seconds < 60) return "Just now";
-      const minutes = Math.floor(seconds / 60);
-      if (minutes < 60) return `${minutes}m ago`;
-      const hours = Math.floor(minutes / 60);
-      if (hours < 24) return `${hours}h ago`;
-      const days = Math.floor(hours / 24);
-      return `${days}d ago`;
-    } catch (e) {
-      return "Recently";
-    }
-  };
+  // Helper to format post timestamps live
+  const formatPostTime = (timeStr) => formatRelativeTime(timeStr, nowTick);
 
   // Fetch posts from backend database with dynamic mixing & real user top priority
   const loadAllPosts = async () => {
@@ -303,8 +341,9 @@ export default function FeedPage() {
           username: c.username,
           avatar: formatMediaUrl(c.userAvatar, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop"),
           text: c.content,
-          time: formatPostTime(c.createdAt),
-          replies: (c.replies || []).map(r => normalizeComment(r))
+          createdAt: c.createdAt,
+          time: formatRelativeTime(c.createdAt, Date.now()),
+          replies: (c.replies || []).map(r => normalizeComment(r)).filter(Boolean)
         };
       };
 
@@ -322,17 +361,19 @@ export default function FeedPage() {
           id: p.post_id,
           isSelf,
           user: {
+            userId: p.user?.userId || p.user?.user_id || p.user?.id,
             name: p.user?.full_name || p.user?.fullName || "Lumina Creator",
             username: p.user?.username || "creator",
             avatar: formatMediaUrl(p.user?.profile_picture_url || p.user?.profilePictureUrl, "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop"),
           },
           location: p.location || "",
-          time: formatPostTime(p.created_at),
+          time: formatRelativeTime(p.created_at, Date.now()),
           created_at: p.created_at,
           mediaList: mappedMedia,
           imageUrl: mappedMedia.length > 0 ? mappedMedia[0].mediaUrl : null,
           likesCount: p.likes_count || 0,
           isLiked: p.is_liked || false,
+          recentLikers: Array.isArray(p.recent_likers) ? p.recent_likers : [],
           isBookmarked: p.is_bookmarked || false,
           caption: p.content || "",
           comments: (p.comments || []).map(c => normalizeComment(c)).filter(Boolean),
@@ -421,44 +462,71 @@ export default function FeedPage() {
     for (let i = 0; i < storyFiles.length; i++) {
       formData.append("files", storyFiles[i]);
     }
-
-    // Optimistically update "Your story" at index 0 immediately
-    const userStorySlides = storyPreviews.map((p, idx) => ({
-      mediaId: `user-slide-${Date.now()}-${idx}`,
-      mediaUrl: p.url,
-      mediaType: p.type || "image/jpeg"
-    }));
-
-    setStories(prev => {
-      const rest = prev.filter(s => !s.isSelf);
-      const myStory = {
-        id: `user-story-${Date.now()}`,
-        userId: currentUser?.userId || currentUser?.user_id || 9999,
-        username: "Your story",
-        avatar: currentUser?.profile_picture_url || currentUser?.profile_picture || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop",
-        isSelf: true,
-        mediaList: userStorySlides
-      };
-      return [myStory, ...rest];
-    });
+    if (storyTitle.trim()) {
+      formData.append("title", storyTitle.trim());
+    }
+    if (storyDescription.trim()) {
+      formData.append("description", storyDescription.trim());
+    }
 
     try {
       await api.post("/stories", formData);
       setShowCreateStoryModal(false);
+      storyPreviews.forEach((p) => {
+        try { URL.revokeObjectURL(p.url); } catch (e) {}
+      });
       setStoryFiles([]);
       setStoryPreviews([]);
+      setStoryTitle("");
+      setStoryDescription("");
       await loadStories();
+      showToast("Story added successfully!", "success", { title: "Story Published" });
     } catch (err) {
       console.error("Story upload error:", err);
-      setShowCreateStoryModal(false);
-      setStoryFiles([]);
+      const errMsg = err.response?.data?.message || err.message || "Failed to publish story.";
+      showToast(errMsg, "error", { title: "Story Creation Failed!" });
     } finally {
       setIsUploadingStory(false);
     }
   };
 
-  // Action handlers
-  const handleLikePost = async (postId) => {
+  // Action handlers — Instant optimistic update + backend sync
+  const handleLikePost = async (postId, forceLikeOnly = false) => {
+    const targetPost = posts.find((p) => p.id === postId);
+    if (!targetPost) return;
+    if (forceLikeOnly && targetPost.isLiked) return;
+
+    const prevLiked = !!targetPost.isLiked;
+    const prevCount = Number(targetPost.likesCount) || 0;
+    const prevLikers = Array.isArray(targetPost.recentLikers) ? targetPost.recentLikers : [];
+
+    const nextLiked = !prevLiked;
+    const nextCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+    const myUsername = currentUser?.username;
+    let optimisticLikers = [...prevLikers];
+    if (nextLiked && myUsername) {
+      optimisticLikers = [
+        {
+          user_id: currentUser?.userId,
+          username: myUsername,
+          full_name: currentUser?.fullName || currentUser?.name,
+          profile_picture_url: currentUser?.profile_picture_url || currentUser?.profilePictureUrl,
+        },
+        ...optimisticLikers.filter((l) => l.username?.toLowerCase() !== myUsername.toLowerCase()),
+      ].slice(0, 5);
+    } else if (!nextLiked && myUsername) {
+      optimisticLikers = optimisticLikers.filter((l) => l.username?.toLowerCase() !== myUsername.toLowerCase());
+    }
+
+    // Instant UI update near like icon AND in Liked by summary
+    setPosts((prevPosts) =>
+      prevPosts.map((post) =>
+        post.id === postId
+          ? { ...post, isLiked: nextLiked, likesCount: nextCount, recentLikers: optimisticLikers }
+          : post
+      )
+    );
+
     try {
       const response = await api.post("/likes/toggle", {
         targetType: "post",
@@ -466,17 +534,17 @@ export default function FeedPage() {
       });
 
       const data = response.data;
-      
       setPosts((prevPosts) =>
         prevPosts.map((post) => {
           if (post.id === postId) {
             const newCount = typeof data.count === "number"
               ? data.count
-              : (data.liked ? (post.likesCount || 0) + 1 : Math.max(0, (post.likesCount || 0) - 1));
+              : (data.liked ? prevCount + 1 : Math.max(0, prevCount - 1));
             return {
               ...post,
               isLiked: data.liked,
-              likesCount: newCount
+              likesCount: newCount,
+              recentLikers: Array.isArray(data.recentLikers) ? data.recentLikers : optimisticLikers
             };
           }
           return post;
@@ -484,6 +552,35 @@ export default function FeedPage() {
       );
     } catch (err) {
       console.error("Error toggling like:", err);
+      // Roll back optimistic state on error
+      setPosts((prevPosts) =>
+        prevPosts.map((post) =>
+          post.id === postId
+            ? { ...post, isLiked: prevLiked, likesCount: prevCount, recentLikers: prevLikers }
+            : post
+        )
+      );
+      showToast("Could not update like. Please try again.", "error", { title: "Like Failed" });
+    }
+  };
+
+  // Double-tap / double-click on post media -> Instagram heart burst + like
+  const triggerDoubleTapLike = (postId) => {
+    setHeartBurstPostId(postId);
+    setTimeout(() => {
+      setHeartBurstPostId((curr) => (curr === postId ? null : curr));
+    }, 850);
+    handleLikePost(postId, true);
+  };
+
+  const handleMediaTap = (postId) => {
+    const now = Date.now();
+    const last = lastTapMapRef.current[postId] || 0;
+    if (now - last < 320) {
+      triggerDoubleTapLike(postId);
+      lastTapMapRef.current[postId] = 0;
+    } else {
+      lastTapMapRef.current[postId] = now;
     }
   };
 
@@ -499,8 +596,13 @@ export default function FeedPage() {
           return post;
         })
       );
+      showToast(data.bookmarked ? "Saved to your bookmarks!" : "Removed from bookmarks.", "info", {
+        title: data.bookmarked ? "Saved" : "Unsaved",
+        duration: 2200
+      });
     } catch (err) {
       console.error("Error toggling bookmark:", err);
+      showToast("Could not update bookmark.", "error");
     }
   };
 
@@ -527,8 +629,11 @@ export default function FeedPage() {
 
       await loadAllPosts();
       setActiveReplyCommentId(null);
+      showToast("Comment posted successfully!", "success", { title: "Comment Added", duration: 2400 });
     } catch (err) {
-      alert("Error adding comment: " + err.message);
+      showToast(err.response?.data?.message || err.message || "Could not add comment.", "error", {
+        title: "Comment Failed!"
+      });
     }
   };
 
@@ -548,7 +653,7 @@ export default function FeedPage() {
     e.preventDefault();
     if (!editCaption.trim() || !editingPost) return;
 
-    setIsSubmitting(true);
+    setIsEditSubmitting(true);
     try {
       await api.put(`/posts/${editingPost.id}`, {
         content: editCaption.trim(),
@@ -559,21 +664,31 @@ export default function FeedPage() {
       setEditingPost(null);
       setEditCaption("");
       setEditLocation("");
-      
+
       // Refresh posts
       await loadAllPosts();
+      showToast("Post updated successfully!", "success", { title: "Post Updated" });
     } catch (err) {
-      alert("Error updating post: " + err.message);
+      showToast(err.response?.data?.message || err.message || "Could not update post.", "error", {
+        title: "Post Update Failed!"
+      });
     } finally {
-      setIsSubmitting(false);
+      setIsEditSubmitting(false);
     }
   };
 
   const handleDeletePostClick = async (postId) => {
-    if (!window.confirm("Are you sure you want to delete this post?")) return;
+    setActivePostMenuId(null);
+    const confirmed = await confirm({
+      title: "Delete Post?",
+      message: "Are you sure you want to delete this post? This action cannot be undone.",
+      confirmText: "Delete Post",
+      cancelText: "Cancel",
+      danger: true,
+    });
+    if (!confirmed) return;
 
     try {
-      setActivePostMenuId(null);
       // Remove immediately from state
       setPosts(prev => prev.filter(p => p.id !== postId));
 
@@ -595,10 +710,13 @@ export default function FeedPage() {
         await api.delete(`/posts/${postId}`);
       }
 
-      // Refresh posts
+      showToast("Post deleted successfully!", "success", { title: "Post Deleted" });
       await loadAllPosts();
     } catch (err) {
-      alert("Error deleting post: " + (err.response?.data?.message || err.message));
+      showToast(err.response?.data?.message || err.message || "Could not delete post.", "error", {
+        title: "Post Deletion Failed!"
+      });
+      await loadAllPosts();
     }
   };
 
@@ -629,11 +747,8 @@ export default function FeedPage() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    try {
-      sessionStorage.clear();
-    } catch (e) {}
+    clearSession();
+    showToast("You have been signed out.", "info", { title: "Signed Out", duration: 2500 });
     window.navigateTo("/");
   };
 
@@ -654,15 +769,24 @@ export default function FeedPage() {
           <img
             src={comment.avatar}
             alt=""
-            className="comment-avatar"
+            className="comment-avatar cursor-pointer"
+            onClick={() => comment.username && window.navigateTo(`/profile?username=${comment.username}`)}
+            onError={handleAvatarError}
           />
           <div className="comment-bubble">
             <div>
-              <span className="comment-user">{comment.username}</span>
+              <span
+                className="comment-user cursor-pointer hover:underline"
+                onClick={() => comment.username && window.navigateTo(`/profile?username=${comment.username}`)}
+              >
+                {comment.username}
+              </span>
               <span className="comment-text">{comment.text}</span>
             </div>
             <div className="comment-meta-actions">
-              <span className="comment-time">{comment.time}</span>
+              <span className="comment-time">
+                {comment.createdAt ? formatRelativeTime(comment.createdAt, nowTick) : comment.time}
+              </span>
               <button 
                 type="button"
                 className="comment-reply-btn"
@@ -804,47 +928,61 @@ export default function FeedPage() {
 
           {activeTab === "Home" ? (
             <>
-              {/* Stories Horizontal Bar */}
+              {/* Stories Horizontal Bar — unwatched highlighted, watched faded like Instagram */}
               <section className="stories-section">
                 <div className="stories-carousel">
-                  {stories.map((story) => (
-                    <div
-                      key={story.id || story.userId || story.username}
-                      className="story-item"
-                      onClick={() => {
-                        if (story.mediaList && story.mediaList.length > 0) {
-                          handleOpenStoryPlayer(story);
-                        } else if (story.isSelf) {
-                          setShowCreateStoryModal(true);
-                        }
-                      }}
-                    >
-                      <div className="story-ring-container">
+                  {[...stories]
+                    .sort((a, b) => {
+                      if (a.isSelf) return -1;
+                      if (b.isSelf) return 1;
+                      const aWatched = isStoryWatched(a) ? 1 : 0;
+                      const bWatched = isStoryWatched(b) ? 1 : 0;
+                      return aWatched - bWatched;
+                    })
+                    .map((story) => {
+                      const hasMedia = story.mediaList && story.mediaList.length > 0;
+                      const watched = hasMedia && isStoryWatched(story);
+                      return (
                         <div
-                          className={`story-ring-gradient ${
-                            story.mediaList && story.mediaList.length > 0
-                              ? "story-ring-live"
-                              : "story-ring-none"
-                          }`}
-                        />
-                        <img
-                          src={story.avatar}
-                          alt={story.username}
-                          className="story-avatar-img"
-                          onError={handleAvatarError}
-                        />
-                        {story.isSelf && (
-                          <div className="story-self-add" onClick={(e) => {
-                            e.stopPropagation();
-                            setShowCreateStoryModal(true);
-                          }}>
-                            +
+                          key={story.id || story.userId || story.username}
+                          className={`story-item ${watched ? "story-watched" : ""}`}
+                          onClick={() => {
+                            if (hasMedia) {
+                              handleOpenStoryPlayer(story);
+                            } else if (story.isSelf) {
+                              setShowCreateStoryModal(true);
+                            }
+                          }}
+                        >
+                          <div className="story-ring-container">
+                            <div
+                              className={`story-ring-gradient ${
+                                hasMedia
+                                  ? watched
+                                    ? "story-ring-watched"
+                                    : "story-ring-live"
+                                  : "story-ring-none"
+                              }`}
+                            />
+                            <img
+                              src={story.avatar}
+                              alt={story.username}
+                              className="story-avatar-img"
+                              onError={handleAvatarError}
+                            />
+                            {story.isSelf && (
+                              <div className="story-self-add" onClick={(e) => {
+                                e.stopPropagation();
+                                setShowCreateStoryModal(true);
+                              }}>
+                                +
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                      <span className="story-user-name">{story.username}</span>
-                    </div>
-                  ))}
+                          <span className="story-user-name story-username">{story.username}</span>
+                        </div>
+                      );
+                    })}
                 </div>
               </section>
 
@@ -878,7 +1016,7 @@ export default function FeedPage() {
                         <div className="post-meta-row">
                           <span>@{post.user.username}</span>
                           <span>•</span>
-                          <span>{post.time}</span>
+                          <span>{formatRelativeTime(post.created_at, nowTick)}</span>
                           <span>•</span>
                           <Globe className="size-3" />
                         </div>
@@ -901,16 +1039,28 @@ export default function FeedPage() {
                               <button type="button" onClick={() => handleDeletePostClick(post.id)} className="delete-option">Delete Post</button>
                             </>
                           ) : (
-                            <button type="button" onClick={() => alert("Reported post successfully")}>Report Post</button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePostMenuId(null);
+                                showToast("Post reported. Thank you for keeping LuminaVibe safe.", "info", { title: "Reported" });
+                              }}
+                            >
+                              Report Post
+                            </button>
                           )}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Card Post Media Image / Carousel */}
+                  {/* Card Post Media Image / Carousel (supports Instagram double-tap to like!) */}
                   {post.mediaList && post.mediaList.length > 0 && (
-                    <div className="post-media-container">
+                    <div
+                      className="post-media-container relative select-none"
+                      onClick={() => handleMediaTap(post.id)}
+                      onDoubleClick={() => triggerDoubleTapLike(post.id)}
+                    >
                       {post.mediaList.length === 1 ? (
                         /* Single media view: full display, no cropping */
                         post.mediaList[0].mediaType?.startsWith("video/") ? (
@@ -1025,6 +1175,13 @@ export default function FeedPage() {
                           </div>
                         </div>
                       )}
+
+                      {/* Double-tap glowing heart animation */}
+                      {heartBurstPostId === post.id && (
+                        <div className="double-tap-heart-overlay">
+                          <Heart className="double-tap-heart-svg" />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1035,7 +1192,7 @@ export default function FeedPage() {
                         className={`interaction-btn like-btn ${post.isLiked ? "active" : ""}`}
                         onClick={() => handleLikePost(post.id)}
                       >
-                        <Heart className="size-5" />
+                        <Heart className={`size-5 ${post.isLiked ? "fill-current" : ""}`} />
                         <span>{post.likesCount}</span>
                       </button>
                       <button
@@ -1045,7 +1202,12 @@ export default function FeedPage() {
                         <MessageCircle className="size-5" />
                         <span>{post.comments.length}</span>
                       </button>
-                      <button className="interaction-btn" aria-label="Send post">
+                      <button
+                        className="interaction-btn"
+                        aria-label="Share post to a friend"
+                        title="Share post with friends"
+                        onClick={() => setSharePostTarget(post)}
+                      >
                         <Send className="size-5" />
                       </button>
                     </div>
@@ -1059,26 +1221,13 @@ export default function FeedPage() {
                     </button>
                   </div>
 
-                  {/* Likes indicator */}
-                  {post.likesCount > 0 && (
-                    <div className="likes-indicator">
-                      <span className="likes-text">
-                        {post.isLiked ? (
-                          post.likesCount === 1 ? (
-                            "Liked by you"
-                          ) : post.likesCount === 2 ? (
-                            "Liked by you and 1 other"
-                          ) : (
-                            <>Liked by <strong>you</strong> and {(post.likesCount - 1).toLocaleString()} others</>
-                          )
-                        ) : post.likesCount === 1 ? (
-                          "1 like"
-                        ) : (
-                          `${post.likesCount.toLocaleString()} likes`
-                        )}
-                      </span>
-                    </div>
-                  )}
+                  {/* Instagram-style real likers summary (0 likes -> nothing shown) */}
+                  <LikesSummary
+                    likesCount={post.likesCount}
+                    isLiked={post.isLiked}
+                    recentLikers={post.recentLikers}
+                    currentUser={currentUser}
+                  />
 
                   {/* Caption */}
                   <div className="card-caption-block">
@@ -1367,10 +1516,10 @@ export default function FeedPage() {
                 <button
                   type="submit"
                   className="btn-submit-post"
-                  disabled={isSubmitting || !editCaption.trim()}
+                  disabled={isEditSubmitting || !editCaption.trim()}
                 >
                   <Sparkles className="size-4" />
-                  {isSubmitting ? "Updating Vibe..." : "Save Changes"}
+                  {isEditSubmitting ? "Updating Vibe..." : "Save Changes"}
                 </button>
               </div>
             </form>
@@ -1378,106 +1527,44 @@ export default function FeedPage() {
         </div>
       )}
 
-      {/* MODAL: STORIES VIEWER */}
+      {/* MODAL: ENHANCED STORIES VIEWER */}
       {selectedStory && selectedStory.mediaList && selectedStory.mediaList.length > 0 && (
-        <div className="modal-overlay-bg story-modal-overlay" onClick={() => setSelectedStory(null)}>
-          <div className="story-viewer-content" onClick={(e) => e.stopPropagation()}>
-            {/* Story progress ticks */}
-            <div className="story-progress-bar-list">
-              {selectedStory.mediaList.map((_, idx) => (
-                <div key={idx} className="story-progress-bar-bg">
-                  <div
-                    className="story-progress-bar-fill"
-                    style={{
-                      width: idx === storyMediaIdx ? `${storyProgress}%` : idx < storyMediaIdx ? "100%" : "0%",
-                      transition: idx === storyMediaIdx ? "none" : "width 0.1s linear"
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Viewer Header */}
-            <div className="story-viewer-header">
-              <div className="story-viewer-user">
-                <img
-                  src={selectedStory.avatar}
-                  alt=""
-                  className="story-viewer-avatar"
-                  onError={handleAvatarError}
-                />
-                <div>
-                  <div className="story-viewer-name">{selectedStory.username}</div>
-                  <div className="story-viewer-time">Active Story</div>
-                </div>
-              </div>
-              <button className="story-viewer-close" onClick={() => setSelectedStory(null)}>
-                <X className="size-5" />
-              </button>
-            </div>
-
-            {/* Viewer Media */}
-            <div className="story-viewer-media-panel">
-              {selectedStory.mediaList && selectedStory.mediaList[storyMediaIdx] ? (
-                selectedStory.mediaList[storyMediaIdx].mediaType?.startsWith("video/") ? (
-                  <video
-                    src={selectedStory.mediaList[storyMediaIdx].mediaUrl}
-                    autoPlay
-                    playsInline
-                    muted
-                    style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }}
-                  />
-                ) : (
-                  <img
-                    src={selectedStory.mediaList[storyMediaIdx].mediaUrl}
-                    alt="Story content"
-                    className="story-viewer-img"
-                    onError={handleImageError}
-                  />
-                )
-              ) : (
-                <div style={{ color: "#fff" }}>No media content</div>
-              )}
-            </div>
-
-            {/* Interactive Knowledge & Story Overlay */}
-            {selectedStory.mediaList && selectedStory.mediaList[storyMediaIdx] && (selectedStory.mediaList[storyMediaIdx].title || selectedStory.mediaList[storyMediaIdx].caption) && (
-              <div className="story-viewer-caption-card">
-                {selectedStory.mediaList[storyMediaIdx].tag && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
-                    <span style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "1px", color: "var(--lime-neon, #a3e635)" }}>
-                      {selectedStory.mediaList[storyMediaIdx].tag}
-                    </span>
-                    <span style={{ fontSize: "0.68rem", opacity: 0.65 }}>Tap right to advance 👉</span>
-                  </div>
-                )}
-                {selectedStory.mediaList[storyMediaIdx].title && (
-                  <h4 style={{ fontSize: "0.92rem", fontWeight: 600, margin: "2px 0 4px 0", color: "#fff" }}>
-                    {selectedStory.mediaList[storyMediaIdx].title}
-                  </h4>
-                )}
-                {selectedStory.mediaList[storyMediaIdx].caption && (
-                  <p style={{ fontSize: "0.8rem", margin: 0, opacity: 0.9, lineHeight: 1.4, color: "rgba(255,255,255,0.9)" }}>
-                    {selectedStory.mediaList[storyMediaIdx].caption}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Tap controls on the left/right sides */}
-            <div 
-              style={{ position: "absolute", top: "80px", left: 0, width: "30%", height: "calc(100% - 80px)", cursor: "pointer", zIndex: 5 }} 
-              onClick={handlePrevStoryMedia} 
-            />
-            <div 
-              style={{ position: "absolute", top: "80px", right: 0, width: "70%", height: "calc(100% - 80px)", cursor: "pointer", zIndex: 5 }} 
-              onClick={handleNextStoryMedia} 
-            />
-          </div>
-        </div>
+        <StoryViewerModal
+          story={selectedStory}
+          currentUser={currentUser}
+          onClose={() => setSelectedStory(null)}
+          onStoryViewed={(storyObj, slideStoryId) => markStoryWatched(storyObj, slideStoryId)}
+          onStoryDeleted={() => {
+            setSelectedStory(null);
+            loadStories();
+          }}
+          onStoryUpdated={() => loadStories()}
+        />
       )}
 
-      {/* MODAL: CREATE STORY */}
+      {/* MODAL: SHARE POST TO FRIENDS */}
+      <SharePostModal
+        isOpen={!!sharePostTarget}
+        post={sharePostTarget}
+        onClose={() => setSharePostTarget(null)}
+      />
+
+      {/* MODAL: POST DETAIL (Deep link from Notifications) */}
+      {deepLinkPostId && (
+        <PostDetailModal
+          postId={deepLinkPostId}
+          currentUser={currentUser}
+          onClose={() => {
+            setDeepLinkPostId(null);
+            if (window.location.search.includes("postId=")) {
+              window.history.replaceState({}, "", "/feed");
+            }
+          }}
+          onPostChanged={() => loadAllPosts()}
+        />
+      )}
+
+      {/* MODAL: CREATE STORY (with Title & Description!) */}
       {showCreateStoryModal && (
         <div className="modal-overlay-bg" onClick={() => setShowCreateStoryModal(false)}>
           <div className="modal-content-panel" onClick={(e) => e.stopPropagation()}>
@@ -1510,7 +1597,9 @@ export default function FeedPage() {
                     borderColor: darkMode ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"
                   }}
                 >
-                  <span>Select media files for story...</span>
+                  <span>
+                    {storyFiles.length > 0 ? `${storyFiles.length} file(s) selected` : "Select media files for story..."}
+                  </span>
                   <span className="text-[10px] bg-indigo-600 text-white py-1 px-2.5 rounded-md font-semibold">Browse</span>
                 </button>
 
@@ -1536,6 +1625,29 @@ export default function FeedPage() {
                     ))}
                   </div>
                 )}
+              </div>
+
+              <div className="form-field-wrapper">
+                <label className="form-label-title">Story Title (Optional)</label>
+                <input
+                  type="text"
+                  className="form-text-input"
+                  placeholder="e.g. Golden Hour in Tokyo ✨"
+                  value={storyTitle}
+                  onChange={(e) => setStoryTitle(e.target.value)}
+                  maxLength={120}
+                />
+              </div>
+
+              <div className="form-field-wrapper">
+                <label className="form-label-title">Story Description (Optional)</label>
+                <textarea
+                  className="form-textarea"
+                  rows={2}
+                  placeholder="Add a caption, tip, or story behind this moment..."
+                  value={storyDescription}
+                  onChange={(e) => setStoryDescription(e.target.value)}
+                />
               </div>
 
               <div className="form-submit-btn-bar">

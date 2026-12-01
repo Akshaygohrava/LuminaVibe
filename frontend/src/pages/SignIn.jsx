@@ -7,6 +7,8 @@ import laptopBg from "../assets/images/laptopdesign-signinup-bgimage.jpg";
 import mobileBg from "../assets/images/mobiledesign-signin-bgimage.jpg";
 import logoIcon from "../assets/icons/logo-icon.jpg";
 import { formatMediaUrl } from "../utils/mediaUrl";
+import { startSession } from "../utils/sessionManager";
+import { useFeedback } from "../context/FeedbackContext";
 
 const inputBase =
   "peer w-full rounded-2xl border border-border bg-white/[0.04] py-3.5 pl-11 pr-4 text-sm text-foreground backdrop-blur-md outline-none transition-all duration-300 placeholder:text-muted-foreground/60 hover:border-primary/40 hover:bg-white/[0.07] focus:border-primary/70 focus:bg-white/[0.09] focus:shadow-[0_0_0_4px_oklch(0.7_0.19_40/0.14),0_10px_30px_-14px_oklch(0.7_0.19_40/0.6)]";
@@ -75,7 +77,9 @@ const AppleIcon = (props) => (
 );
 
 export default function SignInPage() {
+  const { showToast } = useFeedback();
   const [showPassword, setShowPassword] = useState(false);
+  const [staySignedIn, setStaySignedIn] = useState(false);
   const [done, setDone] = useState(null);
   const [submitError, setSubmitError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -91,7 +95,10 @@ export default function SignInPage() {
     setSubmitError(null);
     setDone(null);
     try {
-      const response = await api.post("/auth/login", data);
+      const response = await api.post("/auth/login", {
+        ...data,
+        staySignedIn,
+      });
       const resData = response.data;
       localStorage.setItem("token", resData.token);
       const userData = resData.userDto || resData.user;
@@ -100,11 +107,17 @@ export default function SignInPage() {
         userData.profilePictureUrl = userData.profile_picture_url;
       }
       localStorage.setItem("user", JSON.stringify(userData));
+      startSession(staySignedIn, resData.expiresInMs);
 
       setDone("Successfully signed in!");
+      showToast(
+        staySignedIn ? "Signed in for 24 hours!" : "Welcome back to LuminaVibe!",
+        "success",
+        { title: "Signed In" }
+      );
       setTimeout(() => {
         window.navigateTo("/feed");
-      }, 1500);
+      }, 900);
     } catch (err) {
       let displayMessage = "Failed to sign in. Please check your credentials.";
       if (err.response) {
@@ -118,6 +131,7 @@ export default function SignInPage() {
         displayMessage = err.message;
       }
       setSubmitError(displayMessage);
+      showToast(displayMessage, "error", { title: "Sign In Failed" });
     } finally {
       setIsLoading(false);
     }
@@ -276,13 +290,15 @@ export default function SignInPage() {
               </Field>
 
               <div className="flex items-center justify-between text-sm">
-                <label className="flex items-center gap-2 text-muted-foreground">
+                <label className="flex items-center gap-2 text-muted-foreground cursor-pointer select-none">
                   <input
                     type="checkbox"
                     name="remember"
+                    checked={staySignedIn}
+                    onChange={(e) => setStaySignedIn(e.target.checked)}
                     className="h-4 w-4 rounded border-border accent-primary"
                   />
-                  Stay signed in
+                  Stay signed in (24h)
                 </label>
                 <button type="button" className="font-semibold text-primary hover:opacity-80">
                   Forgot password?
